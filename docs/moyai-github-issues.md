@@ -163,7 +163,11 @@ task data and still reads the issue through the selected connection.
 After a passing test run, Developer records the staged tree in the sandbox at
 `refs/workflow/tested`. Before publication, the queue verifies that the index has
 changes against the pinned revision, that tracked edits are staged, and that
-the recorded tree matches the index. If staging or the test receipt is
+the recorded tree matches the index. Developer may also create one local
+commit whose sole parent is the pinned revision. Its tree must match both the
+index and the test receipt. The same file checks and confirmation apply.
+GitHub creates its own commit from the verified files through `push_files`.
+If staging or the test receipt is
 incomplete, Developer gets up to two local repair turns in the same checkout
 to stage the intended paths, rerun the issue tests and record the tree.
 For staging, Developer chooses explicit paths from the private checkout's

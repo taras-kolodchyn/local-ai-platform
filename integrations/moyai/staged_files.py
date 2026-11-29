@@ -48,7 +48,7 @@ class IndexNeedsRepair(ValueError):
     """A local index or test receipt that Developer can correct."""
 
 
-def checkout_git(directory, base):
+def git_in_checkout(directory, base):
     if not re.fullmatch('[0-9a-f]{40}', base) or directory.resolve() != directory:
         raise ValueError('Invalid checkout or revision.')
     if (directory / '.git').is_symlink() or not (directory / '.git').is_dir():
@@ -60,6 +60,11 @@ def checkout_git(directory, base):
              *args], input=data, cwd=directory, env={'PATH': os.defpath, 'GIT_CONFIG_NOSYSTEM': '1',
                                         'GIT_CONFIG_GLOBAL': '/dev/null'}, timeout=10, stderr=subprocess.DEVNULL)
 
+    return git
+
+
+def checkout_git(directory, base):
+    git = git_in_checkout(directory, base)
     if git('rev-parse', 'HEAD').decode().strip() != base:
         raise ValueError('The checkout revision changed.')
     return git
@@ -143,8 +148,15 @@ def test_selected(directory, base, command):
 
 
 def snapshot(directory, base):
-    git = checkout_git(directory, base)
+    git = git_in_checkout(directory, base)
+    head = git('rev-parse', 'HEAD').decode().strip()
     index = git('write-tree').decode().strip()
+    if head != base:
+        # Read the stored parents, independent of shallow boundaries and grafts.
+        headers = git('cat-file', 'commit', head).split(b'\n\n', 1)[0].splitlines()
+        parents = [line for line in headers if line.startswith(b'parent ')]
+        if parents != [b'parent ' + base.encode()] or headers[0] != b'tree ' + index.encode():
+            raise ValueError('Expected one local commit on the pinned base with its tree in the index.')
     if index == git('rev-parse', base + '^{tree}').decode().strip() or git('diff', '--no-ext-diff', '--name-only', '-z'):
         raise IndexNeedsRepair('stage_changes')
     try:
@@ -180,6 +192,8 @@ def snapshot(directory, base):
             raise ValueError('The working file differs from the tested Git blob.')
         remaining -= len(content)
         files.append({'path': name, 'content': content.decode()})
+    if git('rev-parse', 'HEAD').decode().strip() != head:
+        raise ValueError('The checkout revision changed during verification.')
     return files
 
 
