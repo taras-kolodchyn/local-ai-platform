@@ -167,8 +167,8 @@ def pull_description(job):
         f'Issue title: {issue["title"]}\nIssue body:\n{issue["body"]}\n\n'
         f'Published commit: {job["published_sha"]}\nUnified diff:\n{job["commit_diff"]}\n'
         'Write an original English title and one declarative sentence for someone reviewing this commit. '
-        'Name the changed file or component and describe what the added or removed lines actually do. '
-        'Do not copy the issue, repeat its instructions, or report tests from the issue. '
+        'Begin the body with the changed path from the diff header and a verb describing the edit. '
+        'Summarize only added or removed lines. Omit unchanged context, issue instructions and unverified tests. '
         f'End the body with a blank line followed by Closes #{job["issue"]}.'
     )
 
