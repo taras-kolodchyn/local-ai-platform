@@ -11,7 +11,8 @@ from repository_workflow import RepositoryWorkflow
 from staged_files import EDIT_PREFIX
 from pydantic_ai import Agent, DeferredToolRequests
 from pydantic_ai.capabilities import AbstractCapability
-from pydantic_ai.messages import ModelRequest, ModelResponse, ToolCallPart, ToolReturnPart
+from pydantic_ai.exceptions import ModelRetry
+from pydantic_ai.messages import ModelRequest, ModelResponse, ToolCallPart, ToolReturnPart, UserPromptPart
 from pydantic_ai.models import ModelRequestParameters
 from pydantic_ai.tools import ToolDefinition
 from dataclasses import dataclass
@@ -21,6 +22,25 @@ from pydantic_ai.toolsets import FunctionToolset
 
 
 class StagedPublicationTests(IsolatedAsyncioTestCase):
+    async def test_edit_omits_cached_branch_creation_and_retries_a_stale_call_before_confirmation(self):
+        cap = SessionWorkspace()
+        branch = ToolDefinition(name='github_12345678_create_branch')
+        read = ToolDefinition(name='github_12345678_issue_read')
+        tools = [branch, read]
+        prompt = EDIT_PREFIX + 'a' * 40 + '\nImplement the issue.'
+        ctx = Values(prompt=None, run_id='r', messages=[ModelRequest(parts=[UserPromptPart(prompt)])],
+                     deps=Values(root_run_id='r', visibility='private', surface='web'))
+        response = ModelResponse(parts=[ToolCallPart(branch.name, {'branch': 'issue-7'})])
+        request = Values(messages=ctx.messages, model_settings={}, model_request_parameters=Values(function_tools=tools))
+        with patch.object(RepositoryWorkflow, 'prepare_tools', new=AsyncMock(return_value=tools)), \
+                patch.object(RepositoryWorkflow, 'after_model_request', new=AsyncMock(return_value=response)):
+            self.assertEqual(await cap.prepare_tools(ctx, tools), [read])
+            with self.assertRaisesRegex(ModelRetry, 'branch is ready'):
+                await cap.after_model_request(ctx, request_context=request, response=response)
+            ctx.prompt = 'Prepare the remote branch for the issue.'
+            self.assertEqual(await cap.prepare_tools(ctx, tools), tools)
+            self.assertIs(await cap.after_model_request(ctx, request_context=request, response=response), response)
+
     async def test_ready_index_finishes_local_step_without_another_tool_call(self):
         cap = SessionWorkspace()
         cap.authorize_issue_response = AsyncMock()

@@ -97,8 +97,8 @@ class DeveloperQueueTests(unittest.TestCase):
     def save(self, state):
         self.saved = deepcopy(state)
 
-    def checkout(self, repo, branch, chat, connection, sha):
-        self.events.append(('checkout', repo, branch, chat, connection, sha))
+    def checkout(self, repo, branch, chat, connection, sha, issue_branch):
+        self.events.append(('checkout', repo, branch, chat, connection, sha, issue_branch))
 
     def check(self, checkout=None, reviewer=None):
         return tick(self.repo, lambda: self.controller, checkout or self.checkout,
@@ -107,7 +107,7 @@ class DeveloperQueueTests(unittest.TestCase):
     def test_new_branch_is_created_remotely_before_editing(self):
         created = self.check()
         self.assertEqual(created['stage'], 'create_branch')
-        self.assertEqual(self.events[1][2], 'main')
+        self.assertEqual((self.events[1][2], self.events[1][-1]), ('main', 'issue-7'))
         message = self.controller.requests[0]['prompt']
         self.assertLess(message.index('issue_read'), message.index('discover create_branch'))
         self.assertIn('branch issue-7, and from_branch main', message)
@@ -141,7 +141,7 @@ class DeveloperQueueTests(unittest.TestCase):
         result = self.check()
         self.assertEqual((result['status'], result['issue']), ('submitted', 7))
         self.assertEqual([event[0] for event in self.events], ['session', 'checkout', 'submit'])
-        self.assertEqual(self.events[1][-1], self.repo.sha)
+        self.assertEqual(self.events[1][-2], self.repo.sha)
         self.assertEqual(self.check()['status'], 'busy')
         chat = self.controller.sessions[result['session']]
         chat['pending'] = {'approvals': [1]}
@@ -213,7 +213,7 @@ class DeveloperQueueTests(unittest.TestCase):
         reviewer.find.return_value = 10
 
         edited = self.check(reviewer=reviewer)
-        self.assertEqual(self.events[1][2:], ('issue-7', edited['session'], 'developer', branch_tip))
+        self.assertEqual(self.events[1][2:], ('issue-7', edited['session'], 'developer', branch_tip, 'issue-7'))
         self.assertIn('issue_read', self.controller.requests[0]['prompt'])
         self.assertNotIn('push_files', self.controller.requests[0]['prompt'])
         self.assertIn('The queue verified that issue #7 is open', self.controller.requests[0]['prompt'])

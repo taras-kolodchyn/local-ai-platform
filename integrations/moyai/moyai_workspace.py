@@ -9,7 +9,7 @@ import re
 
 from pydantic_ai.capabilities import durable_operation
 from pydantic_ai.exceptions import ModelRetry, ToolFailed
-from pydantic_ai.messages import InstructionPart, ModelResponse, RetryPromptPart, TextPart, ToolCallPart, ToolReturnPart
+from pydantic_ai.messages import InstructionPart, ModelResponse, RetryPromptPart, TextPart, ToolCallPart, ToolReturnPart, UserPromptPart
 from pydantic_ai.workspaces import ReadOnlyWorkspace, Workspace
 from pydantic_ai_harness.ssh_workspace import SSHWorkspaceBackend
 from temporalio import workflow
@@ -32,6 +32,10 @@ LIST_MARKUP = re.compile(r'(?:^|\n)[ \t]*(?:<tool_call>\s*)?<function=list_repos
 OPEN_RETRY = 'Use the native open_repository tool for the listed repository: '
 OPEN_MARKUP = re.compile(r'(?:^|\n)[ \t]*(?:<tool_call>\s*)?<function=open_repository>\s*'
                          r'<parameter=repository_id>\s*([\w-]+)\s*</parameter>\s*</function>\s*(?:</tool_call>)?\s*\Z')
+
+
+def is_branch_creation(name):
+    return name.startswith('github_') and name.endswith('_create_branch')
 
 
 def lookup_result(ctx, messages):
@@ -164,8 +168,23 @@ class SessionWorkspace(RepositoryWorkflow):
     def analysis_tools(self, ctx):
         return analysis_mode.TOOLS | {'search_repository'} if connected_item(ctx) else analysis_mode.TOOLS
 
+    async def queue_edit(self, ctx, messages):
+        if not private_issue_root(ctx):
+            return False
+        prompt = getattr(ctx, 'prompt', None)
+        if prompt is None:
+            prompt = next((part.content for message in reversed(messages) for part in reversed(message.parts)
+                           if isinstance(part, UserPromptPart)), None)
+            if not edit_base(prompt) and getattr(ctx.deps, 'history_segment', 0):
+                prompt = await self.continued_queue_prompt(ctx.deps.session_id, ctx.deps.actor_id, ctx.deps.turn_id)
+        return bool(edit_base(prompt))
+
     async def prepare_tools(self, ctx, tool_defs):
         offered = await super().prepare_tools(ctx, tool_defs)
+        if (any(is_branch_creation(tool.name) for tool in offered)
+                and (not workflow.in_workflow() or workflow.patched('local-queue-edit-tools-v1'))
+                and await self.queue_edit(ctx, ctx.messages)):
+            offered = [tool for tool in offered if not is_branch_creation(tool.name)]
         if self.engineering_skills.issue_step(ctx, getattr(ctx, 'messages', ())) and await self.phase(*scope_of(ctx)) == 'analyzing':
             return [tool for tool in tool_defs if tool.name == SELECT_SKILLS]
         if analysis_mode.active(ctx):
@@ -433,6 +452,11 @@ class SessionWorkspace(RepositoryWorkflow):
             response = analysis_mode.chat_response(ctx, response)
         else:
             response = await super().after_model_request(ctx, request_context=request_context, response=response)
+            # A deferred or previously discovered tool can still be proposed during a continuation.
+            if (any(is_branch_creation(call.tool_name) for call in response.tool_calls)
+                    and (not workflow.in_workflow() or workflow.patched('local-queue-edit-tools-v1'))
+                    and await self.queue_edit(ctx, request_context.messages)):
+                raise ModelRetry('The remote issue branch is ready. Continue the local edits and tests in this checkout.')
             if (any(call.tool_name.endswith('_create_pull_request') for call in response.tool_calls)
                     and private_issue_root(ctx)
                     and (not workflow.in_workflow() or workflow.patched('local-issue-closing-paragraph-v1'))):
