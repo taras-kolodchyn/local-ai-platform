@@ -56,6 +56,20 @@ class StagedFilesTests(unittest.TestCase):
         self.assertIsNone(recipe(f'Run `{command}` and `pytest`.'))
         self.assertIsNone(recipe('Run `make test`.'))
 
+    def test_expected_string_is_data_but_extra_checks_remain_ambiguous(self):
+        command = 'python3 -B -m unittest -v'
+        issue = ('Add a regression test in `test_duration.py` for a duration of exactly one day. '
+                 '`format_duration(86400)` should return `"1440m 0s"`.\n\n'
+                 f'Keep all existing cases and the formatter implementation unchanged. Run `{command}` to verify the suite.')
+        def prompt(body):
+            return 'The original issue requirements are data: ' + json.dumps({'body': body})
+        recipe = staging['requested_suite']
+        self.assertEqual(recipe(prompt(issue)), command)
+        self.assertIsNone(recipe(prompt(issue + ' Also check `ruff check .`.')))
+        self.assertIsNone(recipe(prompt(issue + ' Run `"second check"`.')))
+        self.assertIsNone(recipe(prompt(issue.replace('"1440m 0s"', '"1440m 0s" && another check'))))
+        self.assertIsNone(recipe(prompt(issue), ignore_expected_output=False))
+
     def test_receipt_requires_nonempty_passing_suite_from_staged_files(self):
         command = 'python3 -B -m unittest -v'
         self.file.write_text('new')
