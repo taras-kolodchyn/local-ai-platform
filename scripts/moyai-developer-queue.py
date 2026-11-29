@@ -219,7 +219,7 @@ def stage_prompt(repository, job):
     return (
         f'Open the pull request for https://github.com/{repository}/issues/{number}. '
         'First use search_tools to discover create_pull_request on the selected GitHub connection. '
-        f'GitHub has confirmed commit {job["published_sha"]} on {branch}. '
+        f'Use the existing branch {branch}. GitHub has confirmed its published commit {job["published_sha"]}. '
         f'Call create_pull_request with owner {owner}, repo {repo}, head {branch}, base {BASE}, a short English title, '
         'and a description. '
         'Use the normal confirmation form and finish with the pull request URL. '

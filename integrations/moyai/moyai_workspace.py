@@ -19,7 +19,7 @@ from engineering_skills import EngineeringSkills, LOAD, SELECT_SKILLS, force_cal
 with workflow.unsafe.imports_passed_through():
     from github_issue import matches_target, private_issue_root, requested_issue_url
 from local_config import workspace_directory
-from pull_description import format_pull_response
+from pull_description import format_pull_response, is_open_pull_prompt
 from staged_files import edit_base, requested_suite
 from repository_backend import SSH_ARGS, prepare_session, projected_tree_hash, scoped_ssh_args, scoped_tree, ssh_json
 from repository_ledger import RepositoryError
@@ -168,22 +168,28 @@ class SessionWorkspace(RepositoryWorkflow):
     def analysis_tools(self, ctx):
         return analysis_mode.TOOLS | {'search_repository'} if connected_item(ctx) else analysis_mode.TOOLS
 
-    async def queue_edit(self, ctx, messages):
+    async def branch_retry_message(self, ctx, messages):
         if not private_issue_root(ctx):
-            return False
+            return None
+        include_pull = not workflow.in_workflow() or workflow.patched('local-queue-open-pull-tools-v1')
         prompt = getattr(ctx, 'prompt', None)
         if prompt is None:
             prompt = next((part.content for message in reversed(messages) for part in reversed(message.parts)
                            if isinstance(part, UserPromptPart)), None)
-            if not edit_base(prompt) and getattr(ctx.deps, 'history_segment', 0):
+            if (not edit_base(prompt) and not (include_pull and is_open_pull_prompt(prompt))
+                    and getattr(ctx.deps, 'history_segment', 0)):
                 prompt = await self.continued_queue_prompt(ctx.deps.session_id, ctx.deps.actor_id, ctx.deps.turn_id)
-        return bool(edit_base(prompt))
+        if edit_base(prompt):
+            return 'The remote issue branch is ready. Continue the local edits and tests in this checkout.'
+        if include_pull and is_open_pull_prompt(prompt):
+            return 'Use create_pull_request for the published commit on the existing issue branch.'
+        return None
 
     async def prepare_tools(self, ctx, tool_defs):
         offered = await super().prepare_tools(ctx, tool_defs)
         if (any(is_branch_creation(tool.name) for tool in offered)
                 and (not workflow.in_workflow() or workflow.patched('local-queue-edit-tools-v1'))
-                and await self.queue_edit(ctx, ctx.messages)):
+                and await self.branch_retry_message(ctx, ctx.messages)):
             offered = [tool for tool in offered if not is_branch_creation(tool.name)]
         if self.engineering_skills.issue_step(ctx, getattr(ctx, 'messages', ())) and await self.phase(*scope_of(ctx)) == 'analyzing':
             return [tool for tool in tool_defs if tool.name == SELECT_SKILLS]
@@ -296,7 +302,7 @@ class SessionWorkspace(RepositoryWorkflow):
                 Session.visibility == 'private', Session.surface == 'web'))
         if sealed is not None:
             prompt = runtime.security.unseal(sealed).decode()
-            if edit_base(prompt):
+            if edit_base(prompt) or is_open_pull_prompt(prompt):
                 return prompt
         return None
 
@@ -454,9 +460,10 @@ class SessionWorkspace(RepositoryWorkflow):
             response = await super().after_model_request(ctx, request_context=request_context, response=response)
             # A deferred or previously discovered tool can still be proposed during a continuation.
             if (any(is_branch_creation(call.tool_name) for call in response.tool_calls)
-                    and (not workflow.in_workflow() or workflow.patched('local-queue-edit-tools-v1'))
-                    and await self.queue_edit(ctx, request_context.messages)):
-                raise ModelRetry('The remote issue branch is ready. Continue the local edits and tests in this checkout.')
+                    and (not workflow.in_workflow() or workflow.patched('local-queue-edit-tools-v1'))):
+                retry = await self.branch_retry_message(ctx, request_context.messages)
+                if retry:
+                    raise ModelRetry(retry)
             if (any(call.tool_name.endswith('_create_pull_request') for call in response.tool_calls)
                     and private_issue_root(ctx)
                     and (not workflow.in_workflow() or workflow.patched('local-issue-closing-paragraph-v1'))):

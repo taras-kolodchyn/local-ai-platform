@@ -155,8 +155,8 @@ When the issue branch is missing, Developer reads the issue and requests
 queue checks that the remote branch points to the pinned main commit before
 admitting edits. An existing branch goes directly to editing at its pinned tip.
 The private checkout is on the local `issue-<number>` branch at the pinned SHA.
-During editing and index repair, branch creation is excluded from the available
-GitHub actions. Developer edits and tests in this checkout, then publishes through a
+During editing, index repair and PR creation, the queue excludes branch creation
+from the available GitHub actions. A fresh PR session reuses the published branch and commit. Developer edits and tests in this checkout, then publishes through a
 separate `push_files` step. The queue opens a PR after GitHub shows one new commit on the pinned issue branch. A
 branch change before submission or a missing commit after publication holds
 the issue for inspection. The edit step carries the verified issue text as

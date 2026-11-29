@@ -41,6 +41,31 @@ class StagedPublicationTests(IsolatedAsyncioTestCase):
             self.assertEqual(await cap.prepare_tools(ctx, tools), tools)
             self.assertIs(await cap.after_model_request(ctx, request_context=request, response=response), response)
 
+    async def test_open_pull_keeps_publication_and_rejects_branch_calls_after_recovery(self):
+        cap = SessionWorkspace()
+        prompt = 'Open the pull request for https://github.com/example/project/issues/7. Use the published commit.'
+        branch = ToolDefinition(name='github_12345678_create_branch')
+        pull = ToolDefinition(name='github_12345678_create_pull_request')
+        tools = [branch, pull]
+        deps = Values(root_run_id='r', visibility='private', surface='web', history_segment=0,
+                      session_id='s', actor_id='owner', turn_id='t')
+        ctx = Values(prompt=prompt, run_id='r', messages=[], deps=deps)
+        request = Values(messages=ctx.messages)
+        stale = ModelResponse(parts=[ToolCallPart(branch.name, {'branch': 'issue-7'})])
+        cap.continued_queue_prompt = AsyncMock(return_value=prompt)
+        with patch.object(RepositoryWorkflow, 'prepare_tools', new=AsyncMock(return_value=tools)), \
+                patch.object(RepositoryWorkflow, 'after_model_request', new=AsyncMock(return_value=stale)):
+            self.assertEqual(await cap.prepare_tools(ctx, tools), [pull])
+            ctx.prompt = None
+            ctx.messages.append(ModelRequest(parts=[UserPromptPart(prompt)]))
+            with self.assertRaisesRegex(ModelRetry, 'Use create_pull_request'):
+                await cap.after_model_request(ctx, request_context=request, response=stale)
+            cap.continued_queue_prompt.assert_not_awaited()
+            ctx.messages.clear()
+            deps.history_segment = 2
+            self.assertEqual(await cap.prepare_tools(ctx, tools), [pull])
+            cap.continued_queue_prompt.assert_awaited_once_with('s', 'owner', 't')
+
     async def test_ready_index_finishes_local_step_without_another_tool_call(self):
         cap = SessionWorkspace()
         cap.authorize_issue_response = AsyncMock()
