@@ -211,7 +211,9 @@ make moyai-developer-queue REPO=owner/project CONNECTION="$DEVELOPER_CONNECTION"
   VERIFIER_APP="$VERIFIER_APP_SLUG" CI_WORKFLOW=test.yml CI_JOB=unit WATCH=1
 ```
 
-Before confirmation, the queue formats `Closes #<number>` as the final Markdown
+The `open_pull` step passes the issue title and body and the GitHub diff fetched
+by the verified published commit SHA to Developer. Developer uses the changed
+lines to write the title and description. Before confirmation, the queue formats `Closes #<number>` as the final Markdown
 paragraph of the PR description. GitHub must list the issue in the PR’s
 closing references before the queue starts review.
 
