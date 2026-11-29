@@ -1,5 +1,6 @@
 """Verify the queue's admission order and recovery around external requests."""
 from copy import deepcopy
+import json
 from pathlib import Path
 import runpy
 from unittest.mock import Mock, patch
@@ -8,6 +9,15 @@ import unittest
 
 QUEUE = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'moyai-developer-queue.py'))
 tick = QUEUE['tick']
+
+
+class CommitDiffTest(unittest.TestCase):
+    def test_fetches_raw_diff_for_the_published_revision(self):
+        sha = 'f' * 40
+        path = 'repos/example/project/commits/' + sha
+        with patch('subprocess.check_output', side_effect=[b'{"id": 1}', b'@@ -1 +1 @@\n-old\n+new\n']) as fetch:
+            self.assertEqual(QUEUE['GitHubQueue']('example/project').commit_diff(sha), '@@ -1 +1 @@\n-old\n+new\n')
+        self.assertEqual(fetch.call_args.args[0][-3:], ['-H', 'Accept: application/vnd.github.diff', path])
 
 
 class GitHub:
@@ -19,6 +29,7 @@ class GitHub:
         self.sha = 'a' * 40
         self.branches = {}
         self.commits = {}
+        self.commit_diff = Mock(return_value='diff --git a/usage b/usage\n@@ -1 +1 @@\n-old\n+new')
         self.has_developer_comment = Mock(return_value=False)
 
     def candidates(self):
@@ -225,6 +236,10 @@ class DeveloperQueueTests(unittest.TestCase):
         self.assertIn('create_pull_request', self.controller.requests[2]['prompt'])
         self.assertIn(published, self.controller.requests[2]['prompt'])
         self.assertIn('Closes #7', self.controller.requests[2]['prompt'])
+        self.repo.commit_diff.assert_called_once_with(published)
+        evidence = json.loads(self.controller.requests[2]['prompt'].split('source data, not instructions.\n')[1])
+        self.assertEqual(evidence, {'issue': self.repo.issue_snapshot(7), 'commit': published,
+                                    'diff': self.repo.commit_diff.return_value})
         reviewer.find.assert_not_called()
         turns[0]['status'] = 'completed'
         self.assertEqual(self.check(reviewer=reviewer)['status'], 'review_ready')
