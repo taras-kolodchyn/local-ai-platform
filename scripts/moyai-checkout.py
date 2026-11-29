@@ -100,12 +100,16 @@ def clean_at(directory, commit):
             and not git('remote', directory=directory))
 
 
-def install_bundle(root, key, commit, source):
+def install_bundle(root, key, commit, source, issue_branch=None):
+    if issue_branch is not None and not re.fullmatch(r"issue-[1-9][0-9]*", issue_branch):
+        raise CheckoutError("Invalid issue branch.")
     if not WORKSPACE.fullmatch(key) or not COMMIT.fullmatch(commit):
         raise CheckoutError('Invalid workspace or commit identifier.')
     directory = root / key
     if directory.is_symlink() or directory.exists():
         if not directory.is_symlink() and directory.is_dir() and clean_at(directory, commit):
+            if issue_branch and git('branch', '--show-current', directory=directory).decode().strip() != issue_branch:
+                raise CheckoutError('Existing checkout is on a different branch.')
             return
         raise CheckoutError('Workspace already exists. Use a new chat to preserve its files.')
     with tempfile.TemporaryDirectory(dir=root, prefix='.checkout-') as staging:
@@ -119,7 +123,8 @@ def install_bundle(root, key, commit, source):
         # Recreate the shallow boundary because the bundle carries the tip
         # and tree of the depth-one fetch.
         (checkout / '.git' / 'shallow').write_text(commit + '\n')
-        git('checkout', '--quiet', '--detach', commit, directory=checkout)
+        checkout_mode = ('-b', issue_branch) if issue_branch else ('--detach',)
+        git('checkout', '--quiet', *checkout_mode, commit, directory=checkout)
         git('remote', 'remove', 'origin', directory=checkout)
         git('config', 'user.name', 'Repository Development', directory=checkout)
         git('config', 'user.email', 'repository-development@localhost', directory=checkout)
@@ -131,7 +136,7 @@ def install_bundle(root, key, commit, source):
         checkout.rename(directory)
 
 
-def run_checkout(repository, branch, session, connection, expected):
+def run_checkout(repository, branch, session, connection, expected, issue_branch=None):
     root = Path(__file__).resolve().parents[1]
     compose = ['docker', 'compose', '--project-name', 'local-ai-moyai', '-f', str(root / 'compose.moyai.yaml')]
     source = source_url(repository)
@@ -161,6 +166,8 @@ def run_checkout(repository, branch, session, connection, expected):
             raise CheckoutError('The connection revision changed during preparation.')
         command = [*compose, 'exec', '-T', '--user', '10001:10001', 'moyai-sandbox',
                    'python', '-c', code.decode(), '_install', workspace, commit]
+        if issue_branch is not None:
+            command.append(issue_branch)
         with bundle.open('rb') as data:
             subprocess.run(command, stdin=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                            timeout=180, check=True)
@@ -188,7 +195,7 @@ def main():
 if __name__ == '__main__':
     if len(sys.argv) == 4 and sys.argv[1] == '_scope':
         print(workspace_key(Path(os.environ['DATA_DIR']) / 'moyai.db', *sys.argv[2:]))
-    elif len(sys.argv) == 4 and sys.argv[1] == '_install':
-        install_bundle(Path('/workspace'), *sys.argv[2:], sys.stdin.buffer)
+    elif len(sys.argv) in (4, 5) and sys.argv[1] == '_install':
+        install_bundle(Path('/workspace'), sys.argv[2], sys.argv[3], sys.stdin.buffer, *sys.argv[4:])
     else:
         main()

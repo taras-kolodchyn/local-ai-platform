@@ -34,9 +34,9 @@ class CheckoutTests(unittest.TestCase):
         git('commit', '--quiet', '-m', 'Update usage', directory=self.source)
         return git('rev-parse', 'HEAD', directory=self.source).decode().strip()
 
-    def install(self, commit):
+    def install(self, commit, issue_branch=None):
         with self.bundle.open('rb') as bundle:
-            install_bundle(self.sandbox, self.key, commit, bundle)
+            install_bundle(self.sandbox, self.key, commit, bundle, issue_branch)
 
     def test_bundle_pins_exact_revision_without_a_remote(self):
         self.commit('Initial version\n')
@@ -53,6 +53,17 @@ class CheckoutTests(unittest.TestCase):
         with self.assertRaisesRegex(CheckoutError, 'Workspace already exists'):
             self.install(sha)
         self.assertEqual((self.workspace / 'notes.txt').read_text(), 'Keep this file\n')
+
+    def test_issue_checkout_is_named_pinned_offline_and_safe_to_retry(self):
+        sha = self.commit('Initial version\n')
+        branch_bundle(self.source.as_uri(), 'main', self.bundle, sha)
+        self.install(sha, 'issue-7')
+        self.install(sha, 'issue-7')
+        self.assertEqual(git('branch', '--show-current', directory=self.workspace).strip(), b'issue-7')
+        self.assertEqual(git('rev-parse', 'HEAD', directory=self.workspace).decode().strip(), sha)
+        self.assertFalse(git('remote', directory=self.workspace))
+        with self.assertRaises(CheckoutError):
+            self.install(sha, 'issue-8')
 
     def test_improper_pin_does_not_publish_a_bundle(self):
         self.commit('Usage\n')

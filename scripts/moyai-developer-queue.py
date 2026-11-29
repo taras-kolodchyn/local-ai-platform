@@ -202,7 +202,8 @@ def stage_prompt(repository, job):
                     if job.get('announce_start') else '')
         return f'{EDIT_PREFIX}{sha}\n' + read_issue_prompt(repository, number) + (
             f'The queue verified that issue #{number} is open and has the {LABEL} label. '
-            f'After the connector read, verify HEAD is {sha} in the prepared {branch} checkout. '
+            f'The remote branch {branch} already exists at {sha}. Branch creation is complete. '
+            f'After the connector read, work directly in the prepared local checkout at this SHA. '
             f'{progress}Apply the requested edits directly. This step covers local edits and tests. '
             'Read the original files, preserve everything outside the request, and check every acceptance '
             'criterion in the final diff, including the position of any added text. '
@@ -218,7 +219,7 @@ def stage_prompt(repository, job):
     return (
         f'Open the pull request for https://github.com/{repository}/issues/{number}. '
         'First use search_tools to discover create_pull_request on the selected GitHub connection. '
-        f'GitHub has confirmed commit {job["published_sha"]} on {branch}. '
+        f'Use the existing branch {branch}. GitHub has confirmed its published commit {job["published_sha"]}. '
         f'Call create_pull_request with owner {owner}, repo {repo}, head {branch}, base {BASE}, a short English title, '
         'and a description. '
         'Use the normal confirmation form and finish with the pull request URL. '
@@ -390,7 +391,7 @@ def tick(github_queue, controller, checkout, connection, state, persist, reviewe
         persist(state)
     if not job.get('prepared'):
         branch = f"issue-{job['issue']}" if issue_branch else BASE
-        checkout(github_queue.repository, branch, job['session'], connection, job['sha'])
+        checkout(github_queue.repository, branch, job['session'], connection, job['sha'], f"issue-{job['issue']}")
         job['prepared'] = True
         persist(state)
     if issue_branch:

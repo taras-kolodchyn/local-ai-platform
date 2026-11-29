@@ -10,6 +10,10 @@ QUEUE_ISSUE = re.compile(
 )
 
 
+def is_open_pull_prompt(prompt):
+    return isinstance(prompt, str) and prompt.startswith('Open the pull request for ') and bool(QUEUE_ISSUE.match(prompt))
+
+
 def closing_body(body, number):
     footer = f'Closes #{number}'
     text = body.rstrip()
