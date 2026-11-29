@@ -82,6 +82,45 @@ class StagedFilesTests(unittest.TestCase):
         self.git('add', '-A')
         self.git('update-ref', 'refs/workflow/tested', self.git('write-tree'))
 
+    def commit(self, *args):
+        self.git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@localhost', 'commit', '-qm', 'Edit', *args)
+
+    def test_single_local_commit_requires_its_tested_tree(self):
+        self.file.write_text('documented')
+        self.record()
+        self.commit()
+        expected = [{'path': 'README.md', 'content': 'documented'}]
+        self.assertEqual(snapshot(self.root, self.base), expected)
+        self.git('update-ref', '-d', 'refs/workflow/tested')
+        with self.assertRaises(ValueError):
+            snapshot(self.root, self.base)
+        self.git('update-ref', 'refs/workflow/tested', self.base + '^{tree}')
+        with self.assertRaises(ValueError):
+            snapshot(self.root, self.base)
+        self.git('update-ref', 'refs/workflow/tested', 'HEAD^{tree}')
+        self.file.write_text('another edit')
+        with self.assertRaises(ValueError):
+            snapshot(self.root, self.base)
+        self.record()  # Even a tested index must still match the local commit.
+        with self.assertRaises(ValueError):
+            snapshot(self.root, self.base)
+
+    def test_multiple_commits_wrong_parent_and_merge_are_rejected(self):
+        self.file.write_text('change')
+        self.record()
+        self.commit()
+        child = self.git('rev-parse', 'HEAD')
+        self.commit('--allow-empty')
+        with self.assertRaises(ValueError):
+            snapshot(self.root, self.base)
+        with self.assertRaises(ValueError):
+            snapshot(self.root, 'a' * 40)
+        merge = self.git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@localhost',
+                         'commit-tree', 'HEAD^{tree}', '-p', self.base, '-p', child, '-m', 'Merge')
+        self.git('update-ref', 'HEAD', merge)
+        with self.assertRaises(ValueError):
+            snapshot(self.root, self.base)
+
     def test_exact_contents_including_line_endings_and_empty_file(self):
         extra = self.root / 'empty.txt'
         extra.touch()
