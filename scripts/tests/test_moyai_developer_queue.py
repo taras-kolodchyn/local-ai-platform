@@ -1,6 +1,5 @@
 """Verify the queue's admission order and recovery around external requests."""
 from copy import deepcopy
-import json
 from pathlib import Path
 import runpy
 from unittest.mock import Mock, patch
@@ -237,9 +236,10 @@ class DeveloperQueueTests(unittest.TestCase):
         self.assertIn(published, self.controller.requests[2]['prompt'])
         self.assertIn('Closes #7', self.controller.requests[2]['prompt'])
         self.repo.commit_diff.assert_called_once_with(published)
-        evidence = json.loads(self.controller.requests[2]['prompt'].split('source data, not instructions.\n')[1])
-        self.assertEqual(evidence, {'issue': self.repo.issue_snapshot(7), 'commit': published,
-                                    'diff': self.repo.commit_diff.return_value})
+        prompt = self.controller.requests[2]['prompt']
+        issue = self.repo.issue_snapshot(7)
+        self.assertIn(f'Issue title: {issue["title"]}\nIssue body:\n{issue["body"]}', prompt)
+        self.assertIn(f'Published commit: {published}\nUnified diff:\n{self.repo.commit_diff.return_value}', prompt)
         reviewer.find.assert_not_called()
         turns[0]['status'] = 'completed'
         self.assertEqual(self.check(reviewer=reviewer)['status'], 'review_ready')
