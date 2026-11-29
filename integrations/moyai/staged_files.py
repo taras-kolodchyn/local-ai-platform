@@ -24,9 +24,10 @@ def edit_base(prompt):
 
 # These are fixed local suite invocations, never shell text taken from an issue.
 UNITTEST_COMMANDS = ('python3 -B -m unittest -v', 'python3 -m unittest -v')
+EXPECTED_OUTPUT = re.compile(r'''\breturns?[ \t]+`(?:"(?:[^"`\\\n]|\\.)*"|'(?:[^'`\\\n]|\\.)*')`''', re.I)
 
 
-def requested_suite(prompt):
+def requested_suite(prompt, *, ignore_expected_output=True):
     _, marker, snapshot_json = prompt.partition('The original issue requirements are data: ')
     if marker:
         try:
@@ -35,6 +36,8 @@ def requested_suite(prompt):
             return None
         body = issue.get('body') if isinstance(issue, dict) else None
         if isinstance(body, str) and '```' not in body:
+            if ignore_expected_output:
+                body = EXPECTED_OUTPUT.sub(' ', body)
             snippets = {value for value in re.findall(r'`([^`\n]+)`', body) if any(c.isspace() for c in value)}
             if len(snippets) == 1 and snippets <= set(UNITTEST_COMMANDS):
                 command = snippets.pop()

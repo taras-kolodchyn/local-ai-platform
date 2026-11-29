@@ -317,7 +317,8 @@ class SessionWorkspace(RepositoryWorkflow):
         if shell is None:
             return None  # The native runtime may still be loading local capabilities.
         if state.get('status') == 'record_tests':
-            suite = requested_suite(queue_prompt)
+            suite = requested_suite(queue_prompt, ignore_expected_output=(
+                not workflow.in_workflow() or workflow.patched('local-queue-expected-output-v1')))
             if suite and (not workflow.in_workflow() or workflow.patched('local-queue-pinned-suite-v1')):
                 receipt = 'test-' + ctx.deps.turn_id
                 if any(isinstance(part, (ToolReturnPart, RetryPromptPart)) and part.tool_call_id == receipt
