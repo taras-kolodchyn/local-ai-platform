@@ -9,7 +9,7 @@ from moyai.contracts import Grant, RunScope
 from moyai_workspace import SessionWorkspace
 from repository_workflow import RepositoryWorkflow
 from staged_files import EDIT_PREFIX
-from pydantic_ai import Agent, DeferredToolRequests
+from pydantic_ai import Agent, DeferredToolRequests, DeferredToolResults
 from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.exceptions import ModelRetry
 from pydantic_ai.messages import ModelRequest, ModelResponse, ToolCallPart, ToolReturnPart, UserPromptPart
@@ -22,6 +22,53 @@ from pydantic_ai.toolsets import FunctionToolset
 
 
 class StagedPublicationTests(IsolatedAsyncioTestCase):
+    async def test_branch_confirmation_returns_to_queue_without_another_write_request(self):
+        cap = SessionWorkspace()
+
+        class Route(AbstractCapability):
+            async def wrap_model_request(self, ctx, *, request_context, handler):
+                return await cap.wrap_model_request(ctx, request_context=request_context, handler=handler)
+
+        tools = FunctionToolset()
+        dispatched = []
+
+        @tools.tool_plain
+        def github_abcd1234_create_branch(branch: str):
+            dispatched.append(branch)
+            return 'Created branch.'
+
+        def repeat(messages, info):
+            return ModelResponse(parts=[ToolCallPart('github_abcd1234_create_branch', {'branch': 'issue-7'})])
+
+        grant = Grant('abcd1234-fixture', 'github', 1, '', False,
+                      {'allowed_tools': ['create_branch'], 'require_approval': True})
+        runner = Agent(FunctionModel(repeat), output_type=[str, DeferredToolRequests], capabilities=[
+            Route(), ConnectionTools(tools.approval_required(), id='moyai_connections')])
+        prompt = 'Prepare the remote branch for https://github.com/example/project/issues/7. Confirm the branch.'
+        for approved in (True, False):
+            dispatched.clear()
+            scope = RunScope('session', 'first', 'actor', 'test', grants=[grant], visibility='private', surface='web')
+            first = await runner.run(prompt, deps=scope, run_id=scope.root_run_id)
+            call, = first.output.approvals
+            resumed = RunScope('session', 'resumed', 'actor', 'test', grants=[grant], visibility='private', surface='web')
+            result = await runner.run(deps=resumed, run_id=resumed.root_run_id, message_history=first.all_messages(),
+                                      deferred_tool_results=DeferredToolResults(approvals={call.tool_call_id: approved}))
+            self.assertIsInstance(result.output, str)
+            self.assertEqual(dispatched, ['issue-7'] if approved else [])
+
+    async def test_previous_branch_result_does_not_end_a_new_request(self):
+        cap = SessionWorkspace()
+        prompt = 'Prepare the remote branch for https://github.com/example/project/issues/7. Confirm the branch.'
+        grant = Values(id='abcd1234-fixture', kind='github')
+        ctx = Values(prompt=None, run_id='r', deps=Values(root_run_id='r', visibility='private', surface='web',
+                                                         grants=[grant]))
+        messages = [ModelRequest(parts=[UserPromptPart(prompt)]),
+                    ModelRequest(parts=[ToolReturnPart('github_abcd1234_create_branch', 'created', 'call')]),
+                    ModelRequest(parts=[UserPromptPart('Inspect the branch.')])]
+        with patch.object(RepositoryWorkflow, 'wrap_model_request', new_callable=AsyncMock) as fallback:
+            result = await cap.wrap_model_request(ctx, request_context=Values(messages=messages), handler=AsyncMock())
+            self.assertIs(result, fallback.return_value)
+
     async def test_edit_omits_cached_branch_creation_and_retries_a_stale_call_before_confirmation(self):
         cap = SessionWorkspace()
         branch = ToolDefinition(name='github_12345678_create_branch')

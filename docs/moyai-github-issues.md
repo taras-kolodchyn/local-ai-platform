@@ -152,8 +152,9 @@ can resume the same handoff. Publication uses the normal confirmation forms.
 
 When the issue branch is missing, Developer reads the issue and requests
 `create_branch` through the GitHub connection with native confirmation. The
-queue checks that the remote branch points to the pinned main commit before
-admitting edits. An existing branch goes directly to editing at its pinned tip.
+branch step finishes when the connector returns. The queue reads the remote
+branch tip and admits edits only if it matches the pinned main commit. A missing
+or changed branch holds the issue for inspection. An existing branch goes directly to editing at its pinned tip.
 The private checkout is on the local `issue-<number>` branch at the pinned SHA.
 During editing, index repair and PR creation, the queue excludes branch creation
 from the available GitHub actions. A fresh PR session reuses the published branch and commit. Developer edits and tests in this checkout, then publishes through a
