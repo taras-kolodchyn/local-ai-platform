@@ -38,6 +38,24 @@ def is_branch_creation(name):
     return name.startswith('github_') and name.endswith('_create_branch')
 
 
+def branch_step_returned(ctx, messages):
+    if not messages:
+        return False
+    last = messages[-1].parts
+    if any(isinstance(part, UserPromptPart) for part in last):
+        return False
+    returned = {part.tool_name for part in last if isinstance(part, ToolReturnPart) and is_branch_creation(part.tool_name)}
+    if not returned or not private_issue_root(ctx):
+        return False
+    grants = ctx.deps.grants
+    if len(grants) != 1 or grants[0].kind != 'github' or 'github_' + grants[0].id[:8] + '_create_branch' not in returned:
+        return False
+    prompt = ctx.prompt or next((part.content for message in reversed(messages) for part in reversed(message.parts)
+                                 if isinstance(part, UserPromptPart)), None)
+    return isinstance(prompt, str) and bool(re.match(
+        r'Prepare the remote branch for https://github\.com/[\w-]+/[\w.-]+/issues/[1-9][0-9]*\. ', prompt))
+
+
 def lookup_result(ctx, messages):
     return next((part for message in reversed(messages) if message.run_id == ctx.run_id
                  for part in reversed(message.parts) if isinstance(part, (ToolReturnPart, RetryPromptPart))
@@ -417,6 +435,11 @@ class SessionWorkspace(RepositoryWorkflow):
         if analysis_mode.active(ctx):
             # Repository completion and issue intake can have controller-side effects.
             return await handler(request_context)
+        if (branch_step_returned(ctx, getattr(request_context, 'messages', ()))
+                and (not workflow.in_workflow() or workflow.patched('local-queue-branch-return-v1'))):
+            # The queue reads the remote ref before admitting edits, including after a failed or declined call.
+            return ModelResponse(parts=[TextPart('Branch request finished. The queue will verify the remote revision.')],
+                                 finish_reason='stop', provider_name='local-controller')
         queue_prompt = getattr(ctx, 'prompt', None)
         if (not edit_base(queue_prompt) and getattr(ctx.deps, 'history_segment', 0) and private_issue_root(ctx)
                 and (not workflow.in_workflow() or workflow.patched('local-continued-queue-prompt-v1'))):
